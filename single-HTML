@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+    <title>Shape Survivors</title>
+
+    <!-- Remix (Farcade) SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/@farcade/game-sdk@0.2.1/dist/index.min.js"></script>
+
+    <style>
+      :root {
+        --bg: #071024;
+        --panel: #0f1724;
+        --text: #e6eef8;
+        --player-color: #ff4f4f;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          Inter,
+          system-ui,
+          -apple-system,
+          Segoe UI,
+          Roboto,
+          Arial;
+        -webkit-tap-highlight-color: transparent;
+      }
+      #gameWrap {
+        width: 66.666vh;
+        height: 100vh;
+        margin: auto;
+        position: relative;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+        background: linear-gradient(180deg, #061126, #04101a);
+      }
+      header {
+        height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 10px;
+        font-size: 13px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0.01));
+      }
+      .hud {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .pill {
+        background: var(--panel);
+        padding: 6px 8px;
+        border-radius: 8px;
+        font-weight: 700;
+        font-size: 12px;
+      }
+      button {
+        background: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        color: var(--text);
+        padding: 6px 8px;
+        border-radius: 8px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: calc(100% - 44px);
+        touch-action: none;
+      }
+      footer {
+        height: 36px;
+        padding: 6px 10px;
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        background: rgba(255, 255, 255, 0.01);
+        color: #9fb4d6;
+      }
+      #startOverlay {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(180deg, #071022, #000);
+        color: white;
+        gap: 18px;
+        z-index: 9999;
+        text-align: center;
+        padding: 24px;
+      }
+      #startOverlay h1 {
+        font-size: 24px;
+        margin: 0;
+        color: var(--player-color);
+        text-shadow: 0 0 8px rgba(255, 0, 0, 0.35);
+      }
+      #rules {
+        font-size: 14px;
+        color: #d2d8e3;
+        line-height: 1.6;
+        max-width: 90%;
+      }
+      #startButton {
+        background: var(--player-color);
+        border: none;
+        color: #04101a;
+        font-weight: 800;
+        font-size: 18px;
+        padding: 12px 28px;
+        border-radius: 12px;
+        cursor: pointer;
+        box-shadow: 0 0 12px rgba(255, 80, 80, 0.22);
+      }
+      @media (max-width: 420px) {
+        #gameWrap {
+          width: 100vw;
+          border-radius: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="gameWrap" role="application" aria-label="Shape Survivors">
+      <header>
+        <div class="hud">
+          <div class="pill" id="score">Score: 0</div>
+          <div class="pill" id="type">You: Square</div>
+          <div class="pill" id="speed">Speed x1.00</div>
+        </div>
+        <div class="hud">
+          <button id="pause">Pause</button>
+          <button id="restart">Restart</button>
+        </div>
+      </header>
+
+      <canvas id="c" aria-label="Game canvas"></canvas>
+
+      <footer>
+        Rules: Square eats Square & X. Circle eats Circle & Square. X eats X & Circle. Hexagon: random color, appears
+        after 6 pts, +3 pts and transforms player.
+      </footer>
+
+      <div id="overlayHolder"></div>
+    </div>
+
+    <!-- Start overlay -->
+    <div id="startOverlay">
+      <h1>Shape Survivors</h1>
+      <div id="rules">
+        🔴 Player is red.<br />
+        🟩 Square eats Square & X.<br />
+        🔵 Circle eats Circle & Square.<br />
+        ✖️ X eats X & Circle.<br />
+        🔷 Hexagon appears after 6 points (+3 pts, random color & random transform).<br />
+        🕒 Safe spawn: 2 seconds at start.
+      </div>
+      <button id="startButton">Start Game</button>
+    </div>
+
+    <script>
+            (() => {
+              const canvas = document.getElementById("c");
+              const ctx = canvas.getContext("2d");
+              function resize() {
+                const wrap = document.getElementById("gameWrap");
+                const rect = wrap.getBoundingClientRect();
+                canvas.width = Math.max(320, Math.floor(rect.width));
+                canvas.height = Math.max(480, Math.floor(rect.height - 44));
+                W = canvas.width;
+                H = canvas.height;
+              }
+              window.addEventListener("resize", resize);
+
+              const BASE_SPEED = 0.6;
+              const SPEED_STEP_POINTS = 6;
+              const SPEED_INCREASES = [0.11, 0.11, 0.18, 0.27, 0.38];
+              const MAX_HEX_ON_SCREEN = 2;
+              const SAFE_ZONE_MS = 2000;
+
+              let W = 640, H = 960;
+              resize();
+
+              let score = 0, speedMultiplier = 1.0, paused = false, nextStepIndex = 0;
+              let lastTs = 0, nextHexTime = 0, gameStartTime = 0;
+
+              const player = {
+                x: W / 2,
+                y: H / 2,
+                size: 28,
+                type: "square",
+                speed: 3.2,
+                alive: true,
+                anim: { active: false, t: 0, duration: 400, fromScale: 1, toScale: 1.3, fromBright: 1, toBright: 1.6, pendingTransform: null },
+                drawScale: 1,
+                drawBrightness: 1,
+              };
+
+              const entities = [];
+              const hexes = [];
+              const TYPES = {
+                square: { color: "#6EE7B7", label: "Square" },
+                circle: { color: "#60A5FA", label: "Circle" },
+                x: { color: "#FCA5A5", label: "X" },
+              };
+              const HEX_PALETTE = ["#FFD54F","#B388FF","#81D4FA","#FF8A80","#FFB74D","#A5D6A7","#F48FB1","#E1BEE7","#90CAF9"];
+
+              const rand = (a, b) => Math.random() * (b - a) + a;
+              const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+              function makeEntity() {
+                return { x: rand(30, W - 30), y: rand(60, H - 30), vx: Math.cos(rand(0, Math.PI * 2)) * BASE_SPEED, vy: Math.sin(rand(0, Math.PI * 2)) * BASE_SPEED, size: Math.round(rand(12, 38)), type: pick(["square","circle","x"]) };
+              }
+              function makeHex() {
+                return { x: rand(30, W - 30), y: rand(80, H - 30), vx: Math.cos(rand(0, Math.PI * 2)) * BASE_SPEED, vy: Math.sin(rand(0, Math.PI * 2)) * BASE_SPEED, size: Math.round(rand(22, 40)), color: pick(HEX_PALETTE) };
+              }
+              function spawnInitial() { entities.length = 0; hexes.length = 0; for (let i = 0; i < 16; i++) entities.push(makeEntity()); }
+              spawnInitial();
+
+              const pointers = { x: player.x, y: player.y, active: false };
+              const keys = {};
+
+              canvas.addEventListener("mousedown", (e) => {
+                const r = canvas.getBoundingClientRect();
+                pointers.x = e.clientX - r.left; pointers.y = e.clientY - r.top; pointers.active = true;
+              });
+              window.addEventListener("mouseup", () => (pointers.active = false));
+              canvas.addEventListener("mousemove", (e) => {
+                if (pointers.active) {
+                  const r = canvas.getBoundingClientRect();
+                  pointers.x = e.clientX - r.left; pointers.y = e.clientY - r.top;
+                }
+              });
+
+              canvas.addEventListener("touchstart", (e) => {
+                e.preventDefault();
+                const r = canvas.getBoundingClientRect();
+                pointers.x = e.touches[0].clientX - r.left; pointers.y = e.touches[0].clientY - r.top; pointers.active = true;
+              }, { passive: false });
+              canvas.addEventListener("touchmove", (e) => {
+                e.preventDefault();
+                const r = canvas.getBoundingClientRect();
+                pointers.x = e.touches[0].clientX - r.left; pointers.y = e.touches[0].clientY - r.top;
+              }, { passive: false });
+              canvas.addEventListener("touchend", () => (pointers.active = false));
+
+              window.addEventListener("keydown", (e) => (keys[e.key.toLowerCase()] = true));
+              window.addEventListener("keyup", (e) => (keys[e.key.toLowerCase()] = false));
+
+              function updateHUD() {
+                document.getElementById("score").textContent = `Score: ${score}`;
+                document.getElementById("type").textContent = `You: ${capitalize(player.type)}`;
+                document.getElementById("speed").textContent = `Speed x${speedMultiplier.toFixed(2)}`;
+              }
+              function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+              function canEat(a, b) {
+                if (b === "hex") return true;
+                if (a === "square") return b === "square" || b === "x";
+                if (a === "circle") return b === "circle" || b === "square";
+                if (a === "x") return b === "x" || b === "circle";
+                return false;
+              }
+
+              function drawPlayer(p) {
+                ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.drawScale, p.drawScale);
+                ctx.filter = `brightness(${p.drawBrightness})`;
+                const s = p.size; ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--player-color") || "#ff4f4f";
+                ctx.strokeStyle = ctx.fillStyle;
+                if (p.type === "square") ctx.fillRect(-s / 2, -s / 2, s, s);
+                else if (p.type === "circle") { ctx.beginPath(); ctx.arc(0, 0, s / 2, 0, Math.PI * 2); ctx.fill(); }
+                else { ctx.lineWidth = Math.max(3, s / 6); ctx.beginPath(); ctx.moveTo(-s / 2, -s / 2); ctx.lineTo(s / 2, s / 2); ctx.moveTo(s / 2, -s / 2); ctx.lineTo(-s / 2, s / 2); ctx.stroke(); }
+                ctx.filter = "none"; ctx.restore();
+              }
+              function drawEntity(e) {
+                ctx.save(); ctx.translate(e.x, e.y); const s = e.size;
+                if (e.type === "square") { ctx.fillStyle = TYPES.square.color; ctx.fillRect(-s / 2, -s / 2, s, s); }
+                else if (e.type === "circle") { ctx.fillStyle = TYPES.circle.color; ctx.beginPath(); ctx.arc(0, 0, s / 2, 0, Math.PI * 2); ctx.fill(); }
+                else { ctx.strokeStyle = TYPES.x.color; ctx.lineWidth = Math.max(2, s / 7); ctx.beginPath(); ctx.moveTo(-s / 2, -s / 2); ctx.lineTo(s / 2, s / 2); ctx.moveTo(s / 2, -s / 2); ctx.lineTo(-s / 2, s / 2); ctx.stroke(); }
+                ctx.restore();
+              }
+              function drawHex(h) {
+                const s = h.size / 2; ctx.save(); ctx.translate(h.x, h.y);
+                ctx.fillStyle = h.color || "#ff0000"; ctx.beginPath();
+                for (let i = 0; i < 6; i++) { const th = (i * Math.PI) / 3 - Math.PI / 6; const vx = Math.cos(th) * s, vy = Math.sin(th) * s; if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy); }
+                ctx.closePath(); ctx.fill(); ctx.restore();
+              }
+
+              function stepAnimation(dt) {
+                const a = player.anim;
+                if (!a.active) return;
+                a.t += dt; const half = a.duration / 2;
+                if (a.t <= half) {
+                  const p = a.t / half, eased = 1 - Math.pow(1 - p, 2);
+                  player.drawScale = a.fromScale + (a.toScale - a.fromScale) * eased;
+                  player.drawBrightness = a.fromBright + (a.toBright - a.fromBright) * eased;
+                } else if (a.t <= a.duration) {
+                  const p = (a.t - half) / half, eased = 1 - Math.pow(1 - p, 2);
+                  player.drawScale = a.toScale + (a.fromScale - a.toScale) * eased;
+                  player.drawBrightness = a.toBright + (a.fromBright - a.toBright) * eased;
+                } else {
+                  player.drawScale = 1; player.drawBrightness = 1; a.active = false;
+                  if (a.pendingTransform) { player.type = a.pendingTransform; a.pendingTransform = null; updateHUD(); }
+                }
+              }
+
+              function spawnHexIfReady(ts) {
+                if (score < 6) return;
+                if (ts < nextHexTime) return;
+                if (hexes.length >= MAX_HEX_ON_SCREEN) { nextHexTime = ts + rand(3000, 5000); return; }
+                const toSpawn = Math.random() < 0.35 ? 2 : 1;
+                for (let i = 0; i < toSpawn && hexes.length < MAX_HEX_ON_SCREEN; i++) {
+                  const h = makeHex();
+                  let tries = 0;
+                  if (performance.now() - gameStartTime < SAFE_ZONE_MS) {
+                    do { h.x = rand(30, W - 30); h.y = rand(80, H - 30); tries++; }
+                    while (tries < 10 && Math.hypot(h.x - player.x, h.y - player.y) < 120);
+                  }
+                  hexes.push(h);
+                }
+                nextHexTime = ts + rand(3000, 5000);
+              }
+
+              function step(ts) {
+                if (!lastTs) lastTs = ts;
+                const dt = Math.min(40, ts - lastTs);
+                lastTs = ts;
+                if (!player.alive) return;
+                if (!paused) {
+                  for (const e of entities) {
+                    e.x += e.vx * speedMultiplier; e.y += e.vy * speedMultiplier;
+                    if (e.x < 10 || e.x > W - 10) e.vx *= -1;
+                    if (e.y < 60 || e.y > H - 10) e.vy *= -1;
+                  }
+                  for (const h of hexes) {
+                    h.x += h.vx * speedMultiplier; h.y += h.vy * speedMultiplier;
+                    if (h.x < 10 || h.x > W - 10) h.vx *= -1;
+                    if (h.y < 80 || h.y > H - 10) h.vy *= -1;
+                  }
+
+                  spawnHexIfReady(ts);
+                  let targetX = player.x, targetY = player.y;
+                  if (keys["w"] || keys["arrowup"]) targetY -= 60;
+                  if (keys["s"] || keys["arrowdown"]) targetY += 60;
+                  if (keys["a"] || keys["arrowleft"]) targetX -= 60;
+                  if (keys["d"] || keys["arrowright"]) targetX += 60;
+                  if (pointers.active) { targetX = pointers.x; targetY = pointers.y; }
+
+                  const dx = targetX - player.x, dy = targetY - player.y;
+
+      
+                  const dist = Math.hypot(dx, dy) || 1;
+                  const mv = Math.min(player.speed * (1 + score / 18), dist);
+                  player.x += (dx / dist) * mv;
+                  player.y += (dy / dist) * mv;
+                  player.x = Math.max(8, Math.min(W - 8, player.x));
+                  player.y = Math.max(60, Math.min(H - 8, player.y));
+
+                  const safeExpired = performance.now() - gameStartTime >= SAFE_ZONE_MS;
+
+                  if (safeExpired) {
+                    for (let i = entities.length - 1; i >= 0; i--) {
+                      const e = entities[i];
+                      const d = Math.hypot(player.x - e.x, player.y - e.y);
+                      if (d < player.size / 2 + e.size / 2) {
+                        if (canEat(player.type, e.type)) {
+                          score++;
+                          if (player.type === "square" && e.type === "x") player.type = "x";
+                          else if (player.type === "x" && e.type === "circle") player.type = "circle";
+                          else if (player.type === "circle" && e.type === "square") player.type = "square";
+                          entities.splice(i, 1);
+                          entities.push(makeEntity());
+                          if (window.FarcadeSDK?.singlePlayer?.actions?.hapticFeedback)
+                            window.FarcadeSDK.singlePlayer.actions.hapticFeedback();
+                          if (score % SPEED_STEP_POINTS === 0) {
+                            const inc = SPEED_INCREASES[Math.min(nextStepIndex, SPEED_INCREASES.length - 1)];
+                            speedMultiplier *= 1 + inc;
+                            nextStepIndex++;
+                          }
+                          updateHUD();
+                        } else {
+                          if (window.FarcadeSDK?.singlePlayer?.actions?.hapticFeedback)
+                            window.FarcadeSDK.singlePlayer.actions.hapticFeedback();
+                          return gameOver(`${capitalize(player.type)} ate ${capitalize(e.type)}`);
+                        }
+                      }
+                    }
+                  }
+
+                  for (let i = hexes.length - 1; i >= 0; i--) {
+                    const h = hexes[i];
+                    const d = Math.hypot(player.x - h.x, player.y - h.y);
+                    if (d < player.size / 2 + h.size / 2) {
+                      score += 3;
+                      player.anim.active = true;
+                      player.anim.t = 0;
+                      player.anim.fromScale = 1;
+                      player.anim.toScale = 1.3;
+                      player.anim.fromBright = 1;
+                      player.anim.toBright = 1.6;
+                      player.anim.pendingTransform = pick(["square", "circle", "x"]);
+                      hexes.splice(i, 1);
+                      if (window.FarcadeSDK?.singlePlayer?.actions?.hapticFeedback)
+                        window.FarcadeSDK.singlePlayer.actions.hapticFeedback();
+                      if (score % SPEED_STEP_POINTS === 0) {
+                        const inc = SPEED_INCREASES[Math.min(nextStepIndex, SPEED_INCREASES.length - 1)];
+                        speedMultiplier *= 1 + inc;
+                        nextStepIndex++;
+                      }
+                      updateHUD();
+                    }
+                  }
+                }
+
+                stepAnimation(dt);
+                ctx.clearRect(0, 0, W, H);
+                ctx.save();
+                ctx.globalAlpha = 0.04;
+                ctx.fillStyle = "#ffffff";
+                for (let gx = 0; gx < W; gx += 40) ctx.fillRect(gx, 0, 1, H);
+                for (let gy = 60; gy < H; gy += 40) ctx.fillRect(0, gy, W, 1);
+                ctx.restore();
+                for (const e of entities) drawEntity(e);
+                for (const h of hexes) drawHex(h);
+                drawPlayer(player);
+
+                requestAnimationFrame(step);
+              }
+
+              // ✅ Simplified: use only Remix (Farcade) SDK Game Over
+              function gameOver(reason) {
+                player.alive = false;
+                paused = true;
+                if (window.FarcadeSDK?.singlePlayer?.actions?.gameOver)
+                  window.FarcadeSDK.singlePlayer.actions.gameOver({ score, reason });
+              }
+
+              function resetGameState() {
+                score = 0;
+                speedMultiplier = 1.0;
+                nextStepIndex = 0;
+                lastTs = 0;
+                nextHexTime = 0;
+                gameStartTime = performance.now();
+                player.x = W / 2;
+                player.y = H / 2;
+                player.size = 28;
+                player.type = "square";
+                player.speed = 3.2;
+                player.alive = true;
+                player.anim.active = false;
+                player.anim.t = 0;
+                player.anim.pendingTransform = null;
+                player.drawScale = 1;
+                player.drawBrightness = 1;
+                entities.length = 0;
+                hexes.length = 0;
+                for (let i = 0; i < 16; i++) entities.push(makeEntity());
+                updateHUD();
+              }
+
+              function startNewGame() {
+                resize();
+                resetGameState();
+                paused = false;
+                if (window.FarcadeSDK?.singlePlayer?.actions?.ready)
+                  window.FarcadeSDK.singlePlayer.actions.ready();
+                lastTs = 0;
+                requestAnimationFrame(step);
+              }
+
+              document.getElementById("pause").addEventListener("click", () => {
+                paused = !paused;
+                document.getElementById("pause").textContent = paused ? "Resume" : "Pause";
+                if (!paused) {
+                  lastTs = 0;
+                  requestAnimationFrame(step);
+                }
+              });
+              document.getElementById("restart").addEventListener("click", () => {
+                startNewGame();
+              });
+
+              document.getElementById("startButton").addEventListener("click", async () => {
+                try {
+                  if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+                } catch (e) {}
+                document.getElementById("startOverlay").style.display = "none";
+                gameStartTime = performance.now();
+                if (window.FarcadeSDK?.singlePlayer?.actions?.ready)
+                  window.FarcadeSDK.singlePlayer.actions.ready();
+                startNewGame();
+              });
+
+              if (window.FarcadeSDK && typeof window.FarcadeSDK.on === "function") {
+                window.FarcadeSDK.on("play_again", () => startNewGame());
+                window.FarcadeSDK.on("toggle_mute", () => {});
+              }
+
+              updateHUD();
+              window._shapeSurvivors = { startNewGame, resetGameState, entities, hexes, player };
+            })();
+    </script>
+  </body>
+</html>
